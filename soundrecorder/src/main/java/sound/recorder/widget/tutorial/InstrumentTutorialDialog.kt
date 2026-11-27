@@ -1649,11 +1649,12 @@ class InstrumentTutorialDialog(
                     vh.tvName.text = item.song.name
                     val best = item.bestScore
                     val total = item.song.notes.size
-                    if (best > 0) {
-                        vh.tvInfo.visibility = View.VISIBLE
-                        vh.tvInfo.text = context.getString(R.string.best) + ": $best / $total"
+                    val length = formatSongLength(item.song.notes.maxOfOrNull { it.timeMs + it.durationMs } ?: 0L)
+                    vh.tvInfo.visibility = View.VISIBLE
+                    vh.tvInfo.text = if (best > 0) {
+                        context.getString(R.string.best) + ": $best / $total  ·  ⏱\u00A0$length"
                     } else {
-                        vh.tvInfo.visibility = View.GONE
+                        "⏱\u00A0$length"
                     }
                     vh.btnPlay.text = "${context.getString(R.string.play).uppercase()}$lockSuffix"
                     vh.btnLearn.text = "${context.getString(R.string.learn).uppercase()}$lockSuffix"
@@ -1668,7 +1669,7 @@ class InstrumentTutorialDialog(
                         vh.tvName.text = item.note.recordName.uppercase() + "---" + item.note.status
                     }
                     vh.tvInfo.visibility = View.VISIBLE
-                    vh.tvInfo.text = "👤 ${item.note.senderName}  ·  🕐 ${sdf.format(Date(item.note.submittedAt))}"
+                    vh.tvInfo.text = "👤 ${item.note.senderName}  ·  🕐 ${sdf.format(Date(item.note.submittedAt))}  ·  ⏱\u00A0${formatSongLength(remoteSongLengthMs(item.note))}"
                     vh.btnPlay.text = "${context.getString(R.string.play).uppercase()}$lockSuffix"
                     vh.btnLearn.text = "${context.getString(R.string.learn).uppercase()}$lockSuffix"
                     vh.btnExport.text = "${context.getString(R.string.export_title).uppercase()}$lockSuffix"
@@ -1718,6 +1719,31 @@ class InstrumentTutorialDialog(
             items.addAll(newItems)
             isOffline = offline
             notifyDataSetChanged()
+        }
+    }
+
+    /** Durasi lagu (m:ss) untuk daftar tutorial. */
+    private fun formatSongLength(ms: Long): String {
+        if (ms <= 0L) return "-"
+        val totalSec = (ms + 500L) / 1000L
+        return String.format(Locale.US, "%d:%02d", totalSec / 60, totalSec % 60)
+    }
+
+    private val songLengthCache = HashMap<String, Long>()
+
+    /** Waktu event terakhir di JSON rekaman. Dihitung sekali per lagu lalu disimpan agar scroll tetap ringan. */
+    private fun remoteSongLengthMs(note: NoteItem): Long = songLengthCache.getOrPut(note.docId) {
+        try {
+            val arr = JSONObject(note.jsonNote).getJSONArray("events")
+            var max = 0L
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val t = if (o.has("timestamp")) o.optLong("timestamp", 0L) else o.optLong("b", 0L)
+                if (t > max) max = t
+            }
+            max
+        } catch (e: Exception) {
+            0L
         }
     }
 
