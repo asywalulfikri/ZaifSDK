@@ -35,6 +35,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -1376,9 +1377,6 @@ class InstrumentTutorialDialog(
         }
 
         isLoadingMore = true
-        binding.progressContainer.visibility = View.VISIBLE
-        binding.progressBar.visibility = View.VISIBLE
-        binding.progressContainer.findViewById<TextView>(R.id.tvLoading)?.visibility = View.GONE
 
         val languageCode = Locale.getDefault().language
         var query = FirebaseFirestore.getInstance()
@@ -1420,12 +1418,14 @@ class InstrumentTutorialDialog(
             }
         }
 
+        // Spinner di ujung bawah daftar (tempat pengguna sedang menggulir), bukan di atas yang tidak terlihat.
+        currentAdapter?.setLoadingMore(true)
         paginatedQuery
             .limit(PAGE_SIZE)
             .get()
             .addOnSuccessListener { snapshot ->
                 isLoadingMore = false
-                binding.progressContainer.visibility = View.GONE
+                currentAdapter?.setLoadingMore(false)
                 if (snapshot.isEmpty) {
                     isLastPage = true
                     return@addOnSuccessListener
@@ -1465,7 +1465,7 @@ class InstrumentTutorialDialog(
             }
             .addOnFailureListener {
                 isLoadingMore = false
-                binding.progressContainer.visibility = View.GONE
+                currentAdapter?.setLoadingMore(false)
                 reportQueryFailure(it)
             }
     }
@@ -1590,9 +1590,11 @@ class InstrumentTutorialDialog(
 
         private val items = mutableListOf<SongItem>()
         private var isOffline = false
+        private var loadingMore = false
 
         private val VIEW_TYPE_ITEM = 0
         private val VIEW_TYPE_OFFLINE = 1
+        private val VIEW_TYPE_LOADING = 2
 
         inner class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
             val tvNumber: TextView = view.findViewById(R.id.tvNumber)
@@ -1615,11 +1617,36 @@ class InstrumentTutorialDialog(
         inner class OfflineViewHolder(view: View) : RecyclerView.ViewHolder(view)
 
         override fun getItemViewType(position: Int): Int {
-            return if (isOffline && position == items.size) VIEW_TYPE_OFFLINE else VIEW_TYPE_ITEM
+            return when {
+                position == items.size && isOffline -> VIEW_TYPE_OFFLINE
+                position == items.size && loadingMore -> VIEW_TYPE_LOADING
+                else -> VIEW_TYPE_ITEM
+            }
         }
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
-            return if (viewType == VIEW_TYPE_OFFLINE) {
+            return if (viewType == VIEW_TYPE_LOADING) {
+                // Footer "memuat lagi": spinner + teks supaya pengguna tahu daftar tidak macet.
+                val row = LinearLayout(parent.context).apply {
+                    layoutParams = ViewGroup.LayoutParams(-1, -2)
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER
+                    val pad = context.sdp(SdpR.dimen._12sdp)
+                    setPadding(pad, pad, pad, pad)
+                    val size = context.sdp(SdpR.dimen._18sdp)
+                    addView(ProgressBar(context).apply {
+                        isIndeterminate = true
+                        indeterminateTintList = ColorStateList.valueOf(Color.parseColor("#B3FFFFFF"))
+                    }, LinearLayout.LayoutParams(size, size))
+                    addView(TextView(context).apply {
+                        setTextColor(Color.parseColor("#B3FFFFFF"))
+                        textSize = 12f
+                        text = context.getString(R.string.loading)
+                        setPadding(context.sdp(SdpR.dimen._8sdp), 0, 0, 0)
+                    })
+                }
+                OfflineViewHolder(row)
+            } else if (viewType == VIEW_TYPE_OFFLINE) {
                 val tv = TextView(parent.context).apply {
                     layoutParams = ViewGroup.LayoutParams(-1, -2)
                     gravity = Gravity.CENTER
@@ -1715,7 +1742,15 @@ class InstrumentTutorialDialog(
             vh.btnVideo.setOnClickListener { video?.invoke(item) }
         }
 
-        override fun getItemCount() = if (isOffline) items.size + 1 else items.size
+        override fun getItemCount() = if (isOffline || loadingMore) items.size + 1 else items.size
+
+        /** Tampilkan/sembunyikan spinner di akhir daftar saat memuat halaman berikutnya. */
+        fun setLoadingMore(on: Boolean) {
+            if (on == loadingMore) return
+            loadingMore = on
+            if (isOffline) return
+            if (on) notifyItemInserted(items.size) else notifyItemRemoved(items.size)
+        }
 
         @SuppressLint("NotifyDataSetChanged")
         fun updateItems(newItems: List<SongItem>, offline: Boolean = false) {
