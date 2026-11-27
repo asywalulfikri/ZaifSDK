@@ -288,6 +288,8 @@ dirilis/diuji di perangkat), lainnya belum.
 10. **Index Firestore** (project `pianika-31e58`, collection `pianica.music.instrument`): buat composite index `category ASC, status ASC, submitted_at DESC`
     lewat tautan `create_composite` dari log (`W/Firestore ... requires an index`). Tanpa itu, status PUBLISHED/DRAFT di admin dan filter bahasa "ALL"
     (juga di build release) tidak memuat apa-apa. Index dibuat per collection: app lain akan memunculkan error yang sama dengan tautan berbeda.
+11b. **LiraMarchingBand** memakai SDK 1.1.188 di branch `feature/record-screens` (dari 1.1.182): layar rekam Belira portrait/landscape. Belum dites di HP
+    (tanda tangan Lira di HP berbeda dengan debug). Rincian di `godev2/LiraMarchingBand/docs/RECORD_SCREENS.md`. Loop 2x menunggu 1.1.189.
 11. Gabungkan branch Pianika `feature/portrait-record-screen` (sudah memakai SDK 1.1.188). Rilis 1.1.189 untuk durasi lagu di daftar tutorial.
 12. Panel LEARN (belajar per langkah) dan dialog export belum dicek di layar portrait; daftar lagu belum dilihat di landscape setelah perubahan layout.
 
