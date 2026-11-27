@@ -229,6 +229,8 @@ Belum dirilis (setelah 1.1.188):
 | Perubahan SDK | Yang harus dicek di app host |
 |---|---|
 | Daftar lagu tutorial menampilkan durasi `⏱ m:ss` di baris info (lokal dan remote, dicache per `docId`) | Tampilan di layar sempit dan lebar. Tidak ada string baru. Dites di Pianika (landscape) |
+| `TutorialVideoExport.loopCount` (default 1, maks 4): tombol VIDEO admin memutar lagu berulang dalam satu video. Not dan suara diulang, jeda 1,5 detik antar putaran | Hanya dipakai bila host mengisinya (Pianika: switch Loop 2x). Default tidak mengubah apa pun. Dites di Pianika dengan lagu 0:13 jadi video 31 detik |
+| `startVideoExport` menghentikan lagu yang sedang berbunyi (`stopPlayback()`, termasuk PLAY ADMIN) sebelum merekam. `stopAll()` dipisah menjadi `cancelVideoExport` + `stopPlayback` | Berlaku untuk semua host. Lagu milik host sendiri (mis. tutorial Pianika) dihentikan host lewat `onRecordingScreen(true)` |
 
 **1.1.178 gagal build di JitPack** (checksum Gradle wrapper salah, diperbaiki di `6703d09`); pakai 1.1.179.
 

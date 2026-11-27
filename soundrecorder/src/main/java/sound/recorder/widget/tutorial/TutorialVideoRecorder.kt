@@ -82,7 +82,12 @@ class TutorialVideoExport(
      * true saat layar akan direkam (sebelum frame pertama), false saat rekaman selesai, gagal, atau dibatalkan.
      * Host menyembunyikan tombol (Back, Tutorial) di sini supaya tidak ikut terekam. Dipanggil di main thread.
      */
-    val onRecordingScreen: ((recording: Boolean) -> Unit)? = null
+    val onRecordingScreen: ((recording: Boolean) -> Unit)? = null,
+    /**
+     * Berapa kali lagu diputar berulang dalam satu video (hanya tombol VIDEO admin, build debug). Default 1 = sekali.
+     * Dibaca saat rekaman dimulai. Suara dan gambar diulang dengan jeda singkat di antaranya, jadi video lebih panjang.
+     */
+    val loopCount: () -> Int = { 1 }
 )
 
 /**

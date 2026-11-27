@@ -130,6 +130,9 @@ class InstrumentTutorialDialog(
     companion object {
         /** Rekaman video diteruskan sebentar setelah not terakhir agar dengung bel ikut terekam. */
         private const val VIDEO_TAIL_MS = 1_500L
+        /** Jeda antar putaran saat lagu diulang dalam satu video. */
+        private const val VIDEO_LOOP_GAP_MS = 1_500L
+        private const val MAX_VIDEO_LOOPS = 4
         private const val CACHE_TTL_MS = 24 * 60 * 60 * 1000L // 1 hari
         private const val UNLOCK_TTL_MS = 24 * 60 * 60 * 1000L   // 1 hari
         private const val PREFS_UNLOCKED = "zaif_note_unlocks"
@@ -397,7 +400,8 @@ class InstrumentTutorialDialog(
                         showWatermark = false,
                         showTitle = !videoConfig.screenShowsTitleAndNote,
                         showNote = !videoConfig.screenShowsTitleAndNote
-                    ), fullScreen = true, fps = videoConfig.adminFrameRate) { playItem(it) }
+                    ), fullScreen = true, fps = videoConfig.adminFrameRate,
+                        loops = videoConfig.loopCount().coerceIn(1, MAX_VIDEO_LOOPS)) { playItem(it) }
                 }
             } else null,
             isUnlocked = { item ->
@@ -1955,8 +1959,16 @@ class InstrumentTutorialDialog(
         showLearnStep()
     }
 
+    /** True hanya saat putaran ulang video memutar lagu lagi: stopAll() tidak boleh membatalkan rekaman. */
+    private var keepVideoOnStopAll = false
+
     fun stopAll() {
-        cancelVideoExport()
+        if (!keepVideoOnStopAll) cancelVideoExport()
+        stopPlayback()
+    }
+
+    /** Menghentikan lagu/latihan yang sedang berbunyi tanpa menyentuh export video. */
+    private fun stopPlayback() {
         playHandler.removeCallbacksAndMessages(null)
         playJob?.cancel()
         playJob = null
@@ -1983,6 +1995,8 @@ class InstrumentTutorialDialog(
         fullScreen: Boolean = false,
         /** Frame per detik rekaman; hanya tombol VIDEO admin yang menaikkannya. */
         fps: Int = 30,
+        /** Lagu diputar berulang sebanyak ini dalam satu video (tombol VIDEO admin). */
+        loops: Int = 1,
         play: (SongItem) -> Unit
     ) {
         val scope = lifecycleScope ?: return
@@ -2003,6 +2017,8 @@ class InstrumentTutorialDialog(
         dismissShouldStop = false
         dialog.dismiss()
         cancelVideoExport()
+        // Lagu yang sedang diputar dihentikan dulu supaya suaranya tidak bentrok dengan lagu yang akan direkam.
+        stopPlayback()
         // Disembunyikan sekarang; jeda 400 ms di bawah memberi waktu layar digambar ulang sebelum frame pertama.
         hideRecordingChrome(config)
         // Setelah cancelVideoExport: batal sebelum / selama rekaman → koin kembali di sana.
@@ -2024,8 +2040,15 @@ class InstrumentTutorialDialog(
                 onToast(context.getString(R.string.tutorial_video_failed))
                 return@postDelayed
             }
+            val leadMs = maxOf(0L, config.playbackLeadMs())
+            // Putaran ke-2 dst: not diulang setelah putaran sebelumnya selesai ditambah jeda, untuk suara dan gambar.
+            val loopStepMs = rec.durationMs + leadMs + VIDEO_LOOP_GAP_MS
+            val allTaps = if (loops <= 1) taps else (0 until loops).flatMap { i ->
+                taps.map { it.copy(timestamp = it.timestamp + i * loopStepMs) }
+            }
+            val totalSongMs = rec.durationMs + (loops - 1) * loopStepMs
             val recorder = try {
-                TutorialVideoRecorder(context, if (fullScreen) view.rootView else view, rec.name, taps, rec.setName, config.noteLabel, style, fps = fps)
+                TutorialVideoRecorder(context, if (fullScreen) view.rootView else view, rec.name, allTaps, rec.setName, config.noteLabel, style, fps = fps)
                     .also { it.start() }
             } catch (t: Throwable) {
                 Log.e("TutorialVideo", "start failed", t)
@@ -2038,8 +2061,7 @@ class InstrumentTutorialDialog(
             }
             ZaifAnalytics.exportStarted(context, ZaifAnalytics.FORMAT_VIDEO, ZaifAnalytics.SOURCE_TUTORIAL)
             onToast(context.getString(R.string.tutorial_video_recording))
-            val leadMs = maxOf(0L, config.playbackLeadMs())
-            val indicator = VideoRecordingIndicator(view, rec.durationMs + leadMs + VIDEO_TAIL_MS) {
+            val indicator = VideoRecordingIndicator(view, totalSongMs + leadMs + VIDEO_TAIL_MS) {
                 onToast(context.getString(R.string.export_cancelled))
                 stopAll()
             }.also {
@@ -2053,6 +2075,13 @@ class InstrumentTutorialDialog(
             activeVideoIndicator = indicator
             activeVideoContext = context.applicationContext
             fullScreenVideoView = view.takeIf { fullScreen }
+            for (i in 1 until loops) {
+                videoHandler.postDelayed({
+                    // play() bisa memanggil stopAll(); jangan sampai itu membatalkan rekaman yang sedang jalan.
+                    keepVideoOnStopAll = true
+                    try { play(item) } finally { keepVideoOnStopAll = false }
+                }, i * loopStepMs)
+            }
 
             videoHandler.postDelayed({
                 activeVideoRecorder = null
@@ -2081,7 +2110,7 @@ class InstrumentTutorialDialog(
                         indicator.dismiss()
                     }
                 }
-            }, rec.durationMs + leadMs + VIDEO_TAIL_MS)
+            }, totalSongMs + leadMs + VIDEO_TAIL_MS)
         }, 400L)
     }
 
