@@ -604,4 +604,6 @@
     <string name="tutorial_video_start">Simulan ang pag-record</string>
     <string name="remind_me_later">Paalalahanan ako mamaya</string>
     <string name="reply">Sumagot</string>
+    <string name="tab_all_songs">Lahat</string>
+    <string name="tab_national_songs">Pambansa</string>
 </resources>

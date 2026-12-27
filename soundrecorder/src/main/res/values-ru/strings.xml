@@ -600,4 +600,6 @@
     <string name="tutorial_video_start">Начать запись</string>
     <string name="remind_me_later">Напомнить позже</string>
     <string name="reply">Ответить</string>
+    <string name="tab_all_songs">Все</string>
+    <string name="tab_national_songs">Народные</string>
 </resources>

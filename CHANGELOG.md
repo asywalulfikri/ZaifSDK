@@ -1,5 +1,14 @@
 # Changelog — recording-sdk (`com.sound.recorder:recording-sdk`)
 
+## Belum dirilis
+
+- **Dialog daftar lagu lebih ringkas (berlaku untuk semua app):** judul dan koin satu baris. Di build debug, tombol
+  Export/Import/Identik/Status digabung ke menu `ADMIN ▾`.
+- **Tab "Lagu Nasional"** di daftar tutorial untuk pengguna berbahasa Indonesia, dinyalakan per app lewat
+  `ZaifSDKBuilder.isNasional(true)` (default `false`). Field Firestore `is_nasional`
+  (boolean, default `false`) ditandai admin lewat tombol `☆ NASIONAL` di build debug. String baru 19 bahasa:
+  `tab_all_songs`, `tab_national_songs`.
+
 ## 1.1.187
 
 - **Wi-Fi tidak lagi wajib di Play Store** (`<uses-feature android:name="android.hardware.wifi" android:required="false" />`

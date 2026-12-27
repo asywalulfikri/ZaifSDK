@@ -187,6 +187,7 @@ open class GameApp : MyApp(), AdConfigProvider {
                 .isCoin(true)
                 .isVideo(true)
                 .isFilterTutorial(true)
+                .isNasional(true)
                 .build()
 
             Log.d(TAG, "Secondary components initialized")

@@ -230,6 +230,7 @@ Belum dirilis (setelah 1.1.188):
 |---|---|
 | Daftar lagu tutorial menampilkan durasi `⏱ m:ss` di baris info (lokal dan remote, dicache per `docId`) | Tampilan di layar sempit dan lebar. Tidak ada string baru. Dites di Pianika (landscape) |
 | `TutorialVideoExport.loopCount` (default 1, maks 4): tombol VIDEO admin memutar lagu berulang dalam satu video. Not dan suara diulang, jeda 1,5 detik antar putaran | Hanya dipakai bila host mengisinya (Pianika: switch Loop 2x). Default tidak mengubah apa pun. Dites di Pianika dengan lagu 0:13 jadi video 31 detik |
+| Tab **Lagu Nasional** di daftar tutorial (host harus memanggil `ZaifSDKBuilder.isNasional(true)`, default `false`; hanya bahasa HP Indonesia `id`/`in`); field Firestore `is_nasional` (tidak ada = `false`); tombol `☆ NASIONAL` di baris admin (build debug). Query tersendiri, hanya filter sama-dengan (tanpa composite index baru), dicache seperti daftar utama. Lagu lokal bawaan host tidak ikut tab ini | Tab muncul di HP berbahasa Indonesia, tidak muncul di bahasa lain. Admin menandai lagu dengan internet menyala lalu cek di build release. User lama melihat tanda baru setelah cache habis |
 | `startVideoExport` menghentikan lagu yang sedang berbunyi (`stopPlayback()`, termasuk PLAY ADMIN) sebelum merekam. `stopAll()` dipisah menjadi `cancelVideoExport` + `stopPlayback` | Berlaku untuk semua host. Lagu milik host sendiri (mis. tutorial Pianika) dihentikan host lewat `onRecordingScreen(true)` |
 
 **1.1.178 gagal build di JitPack** (checksum Gradle wrapper salah, diperbaiki di `6703d09`); pakai 1.1.179.

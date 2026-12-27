@@ -604,4 +604,6 @@
     <string name="tutorial_video_start">Démarrer l\'enregistrement</string>
     <string name="remind_me_later">Me le rappeler plus tard</string>
     <string name="reply">Répondre</string>
+    <string name="tab_all_songs">Toutes</string>
+    <string name="tab_national_songs">Nationaux</string>
 </resources>

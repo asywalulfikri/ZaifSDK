@@ -19,8 +19,9 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_centerInParent="true"
-            android:orientation="vertical"
-            android:gravity="center_horizontal">
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingVertical="@dimen/_5sdp">
 
             <TextView
                 android:id="@+id/tvTitle"
@@ -28,13 +29,13 @@
                 android:layout_height="wrap_content"
                 android:text="@string/choose_song"
                 android:textColor="#FFFFFF"
-                android:textSize="18sp"
+                android:textSize="16sp"
                 android:textStyle="bold"
                 android:letterSpacing="0.1" />
 
             <TextView
                 android:id="@+id/tvSubtitle"
-                android:layout_marginVertical="@dimen/_5sdp"
+                android:layout_marginStart="@dimen/_8sdp"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/step_by_step"

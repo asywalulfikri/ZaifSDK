@@ -604,4 +604,6 @@
     <string name="tutorial_video_start">Mula rakam</string>
     <string name="remind_me_later">Ingatkan saya nanti</string>
     <string name="reply">Balas</string>
+    <string name="tab_all_songs">Semua</string>
+    <string name="tab_national_songs">Patriotik</string>
 </resources>

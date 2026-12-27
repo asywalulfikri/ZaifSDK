@@ -21,6 +21,8 @@ data class ZaifSDKConfig(
     val isCoin: Boolean = false,
     val isFilterTutorial : Boolean = false,
     val isVideo : Boolean = false,
+    /** Lihat [ZaifSDKBuilder.isNasional]. */
+    val isNasional: Boolean = false,
     /** Lihat [ZaifSDKBuilder.hasPremiumPurchase]. False = app punya pembelian (default aman). */
     val noPremiumPurchase: Boolean = false,
     /** Lihat [ZaifSDKBuilder.videoAdWithPurchase]. */

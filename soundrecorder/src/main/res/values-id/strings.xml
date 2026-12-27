@@ -609,4 +609,6 @@
     <string name="tutorial_video_note_color">Warna not</string>
     <string name="tutorial_video_start">Mulai rekam</string>
     <string name="remind_me_later">Ingatkan lagi nanti</string>
+    <string name="tab_all_songs">Semua</string>
+    <string name="tab_national_songs">Nasional</string>
 </resources>

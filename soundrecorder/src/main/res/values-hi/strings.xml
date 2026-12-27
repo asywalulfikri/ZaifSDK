@@ -600,4 +600,6 @@
     <string name="tutorial_video_start">रिकॉर्डिंग शुरू करें</string>
     <string name="remind_me_later">बाद में याद दिलाएँ</string>
     <string name="reply">जवाब दें</string>
+    <string name="tab_all_songs">सभी</string>
+    <string name="tab_national_songs">राष्ट्रीय</string>
 </resources>
