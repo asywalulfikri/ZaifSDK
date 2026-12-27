@@ -32,6 +32,9 @@ class ZaifSDKBuilder private constructor(
 
     var isVideo = false
 
+    /** Tab "Lagu Nasional" di daftar tutorial (hanya muncul di HP berbahasa Indonesia). */
+    var isNasional = false
+
     /**
      * True bila app TIDAK menjual Remove Ads/premium (mis. Darbuka). Disimpan terbalik agar data lama
      * (Gson mengisi field yang hilang dengan false) aman: default = app dianggap punya pembelian.
@@ -69,6 +72,8 @@ class ZaifSDKBuilder private constructor(
 
     fun isVideo(value: Boolean) = apply { isVideo = value }
 
+    fun isNasional(value: Boolean) = apply { isNasional = value }
+
     /**
      * Apakah app menjual Remove Ads/premium. Default true (tidak perlu dipanggil).
      * Panggil `hasPremiumPurchase(false)` HANYA di app tanpa pembelian: saat jatah video gratis
@@ -104,6 +109,7 @@ class ZaifSDKBuilder private constructor(
             isCoin = isCoin,
             isFilterTutorial = isFilterTutorial,
             isVideo = isVideo,
+            isNasional = isNasional,
             noPremiumPurchase = noPremiumPurchase,
             videoAdWithPurchase = videoAdWithPurchase
         )

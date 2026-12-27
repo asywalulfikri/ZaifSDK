@@ -604,4 +604,6 @@
     <string name="tutorial_video_start">녹화 시작</string>
     <string name="remind_me_later">나중에 알림</string>
     <string name="reply">답장</string>
+    <string name="tab_all_songs">전체</string>
+    <string name="tab_national_songs">국가</string>
 </resources>

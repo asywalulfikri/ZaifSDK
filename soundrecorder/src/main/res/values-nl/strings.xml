@@ -606,4 +606,6 @@
     <string name="tutorial_video_start">Opname starten</string>
     <string name="remind_me_later">Herinner me later</string>
     <string name="reply">Beantwoorden</string>
+    <string name="tab_all_songs">Alle</string>
+    <string name="tab_national_songs">Nationaal</string>
 </resources>

@@ -602,4 +602,6 @@
     <string name="tutorial_video_start">เริ่มบันทึก</string>
     <string name="remind_me_later">เตือนฉันภายหลัง</string>
     <string name="reply">ตอบกลับ</string>
+    <string name="tab_all_songs">ทั้งหมด</string>
+    <string name="tab_national_songs">ประจำชาติ</string>
 </resources>

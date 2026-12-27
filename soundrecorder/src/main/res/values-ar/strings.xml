@@ -647,4 +647,6 @@
     <string name="tutorial_video_start">بدء التسجيل</string>
     <string name="remind_me_later">ذكّرني لاحقًا</string>
     <string name="reply">رد</string>
+    <string name="tab_all_songs">الكل</string>
+    <string name="tab_national_songs">وطنية</string>
 </resources>

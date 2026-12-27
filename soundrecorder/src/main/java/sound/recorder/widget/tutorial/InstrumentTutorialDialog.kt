@@ -35,6 +35,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -119,7 +120,9 @@ class InstrumentTutorialDialog(
         val status: String,
         val jsonNote: String,
         val isFree: Boolean = false,
-        val language: List<String> = emptyList()
+        val language: List<String> = emptyList(),
+        /** Ditandai admin sebagai lagu nasional Indonesia (field Firestore `is_nasional`). */
+        val isNasional: Boolean = false
     )
 
     sealed class SongItem {
@@ -130,6 +133,9 @@ class InstrumentTutorialDialog(
     companion object {
         /** Rekaman video diteruskan sebentar setelah not terakhir agar dengung bel ikut terekam. */
         private const val VIDEO_TAIL_MS = 1_500L
+        /** Jeda antar putaran saat lagu diulang dalam satu video. */
+        private const val VIDEO_LOOP_GAP_MS = 1_500L
+        private const val MAX_VIDEO_LOOPS = 4
         private const val CACHE_TTL_MS = 24 * 60 * 60 * 1000L // 1 hari
         private const val UNLOCK_TTL_MS = 24 * 60 * 60 * 1000L   // 1 hari
         private const val PREFS_UNLOCKED = "zaif_note_unlocks"
@@ -142,6 +148,10 @@ class InstrumentTutorialDialog(
                 return size > MAX_MEMORY_CACHE
             }
         }
+
+        private const val FIELD_NASIONAL = "is_nasional"
+        private const val NATIONAL_CACHE_SUFFIX = "_nasional"
+        private const val NATIONAL_LIMIT = 500L
 
         private fun isAppDebuggable(context: Context?): Boolean {
             return context?.applicationInfo?.let {
@@ -172,7 +182,8 @@ class InstrumentTutorialDialog(
                             status = n.getString("status"),
                             jsonNote = n.getString("jsonNote"),
                             isFree = n.optBoolean("isFree", false),
-                            language = (0 until n.getJSONArray("language").length()).map { n.getJSONArray("language").getString(it) }
+                            language = (0 until n.getJSONArray("language").length()).map { n.getJSONArray("language").getString(it) },
+                            isNasional = n.optBoolean("isNasional", false)
                         ))
                     }
                     val result = CachedResult(notes, fetchedAt)
@@ -201,6 +212,7 @@ class InstrumentTutorialDialog(
                     val langArr = JSONArray()
                     n.language.forEach { langArr.put(it) }
                     item.put("language", langArr)
+                    item.put("isNasional", n.isNasional)
                     arr.put(item)
                 }
                 obj.put("notes", arr)
@@ -236,8 +248,10 @@ class InstrumentTutorialDialog(
         fun clearCache() = cache.clear()
         fun clearCache(context: Context?, instrumentType: String) {
             cache.remove(instrumentType)
+            cache.remove(instrumentType + NATIONAL_CACHE_SUFFIX)
             context?.getSharedPreferences(PREFS_DISK_CACHE, Context.MODE_PRIVATE)?.edit {
                 remove(instrumentType)
+                remove(instrumentType + NATIONAL_CACHE_SUFFIX)
             }
         }
     }
@@ -271,14 +285,30 @@ class InstrumentTutorialDialog(
     private var currentSearchQuery = ""
     private var adminStatusFilter = "ALL" // "ALL", "PUBLISHED", "DRAFT"
 
+    // Tab "Lagu Nasional" (hanya bahasa Indonesia): diambil terpisah supaya lagu di luar halaman pertama ikut muncul.
+    private var showNationalOnly = false
+    private var languageFilterButton: View? = null
+    private val nationalItems = mutableListOf<SongItem.Remote>()
+    private var isLoadingNational = false
+    private var isNationalLoaded = false
+
     private fun refreshList() {
         val adapter = currentAdapter ?: return
         val binding = mBinding ?: return
         val q = currentSearchQuery.lowercase().trim()
+        val national = showNationalOnly
+        val source: List<SongItem> = if (!national) allItems else nationalItems.filter {
+            // Filter status admin diterapkan di sini; untuk user biasa semua sudah published.
+            when (adminStatusFilter) {
+                "PUBLISHED" -> it.note.status == "published"
+                "DRAFT" -> it.note.status != "published"
+                else -> true
+            }
+        }
         val filtered = if (q.isEmpty()) {
-            allItems.toList()
+            source.toList()
         } else {
-            allItems.filter { item ->
+            source.filter { item ->
                 when (item) {
                     is SongItem.Local -> item.song.name.lowercase().contains(q)
                     is SongItem.Remote -> item.note.recordName.lowercase().contains(q) ||
@@ -287,20 +317,28 @@ class InstrumentTutorialDialog(
             }
         }
         lifecycleScope?.launch(Dispatchers.Main) {
-            adapter.updateItems(filtered, isOfflinePagination)
+            adapter.updateItems(filtered, isOfflinePagination && !national)
 
-            if (filtered.isEmpty()) {
+            val stillLoading = if (national) isLoadingNational else isFetchingRemote
+            if (stillLoading && filtered.isEmpty()) {
+                binding.progressContainer.visibility = View.VISIBLE
+                binding.progressBar.visibility = View.VISIBLE
+                binding.tvLoading.visibility = View.VISIBLE
+                binding.tvLoading.text = mContext?.getString(R.string.loading)
+            } else if (filtered.isEmpty()) {
                 binding.progressContainer.visibility = View.VISIBLE
                 binding.progressBar.visibility = View.GONE
                 val tvLoading = binding.progressContainer.findViewById<TextView>(R.id.tvLoading)
                 tvLoading?.visibility = View.VISIBLE
                 if (q.isNotEmpty()) {
                     tvLoading?.text = mContext?.getString(R.string.search_not_found, q)
+                } else if (national && !isNationalLoaded && !isNetworkAvailable(mContext)) {
+                    tvLoading?.text = mContext?.getString(R.string.no_internet_connection)
                 } else {
                     tvLoading?.text = mContext?.getString(R.string.data_empty) ?: "Data Kosong"
                 }
             } else {
-                if (!isFetchingRemote) {
+                if (!stillLoading) {
                     binding.progressContainer.visibility = View.GONE
                 }
             }
@@ -397,7 +435,8 @@ class InstrumentTutorialDialog(
                         showWatermark = false,
                         showTitle = !videoConfig.screenShowsTitleAndNote,
                         showNote = !videoConfig.screenShowsTitleAndNote
-                    ), fullScreen = true, fps = videoConfig.adminFrameRate) { playItem(it) }
+                    ), fullScreen = true, fps = videoConfig.adminFrameRate,
+                        loops = videoConfig.loopCount().coerceIn(1, MAX_VIDEO_LOOPS)) { playItem(it) }
                 }
             } else null,
             isUnlocked = { item ->
@@ -478,6 +517,7 @@ class InstrumentTutorialDialog(
             }
         )
 
+        languageFilterButton = null
         // Setup Language Filter UI if enabled
         if (zaifSDKConfig?.isFilterTutorial == true) {
             setupLanguageFilterUI(context, binding, appId, instrumentType, adapter)
@@ -492,6 +532,11 @@ class InstrumentTutorialDialog(
 
         allItems.clear()
         currentSearchQuery = ""
+        showNationalOnly = false
+        nationalItems.clear()
+        isLoadingNational = false
+        isNationalLoaded = false
+        if (config?.isNasional == true && !appId.isNullOrEmpty() && isIndonesian()) setupNationalTabs(context, binding, appId)
         lifecycleScope?.launch {
             val localSongs = withContext(Dispatchers.IO) { localSongsProvider(context) }
             val processedLocal = withContext(Dispatchers.IO) {
@@ -507,7 +552,7 @@ class InstrumentTutorialDialog(
 
             binding.rvSongs.addOnScrollListener(object : RecyclerView.OnScrollListener() {
                 override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
-                    if (dy <= 0 || isLoadingMore || isLastPage || currentSearchQuery.isNotEmpty()) return
+                    if (dy <= 0 || showNationalOnly || isLoadingMore || isLastPage || currentSearchQuery.isNotEmpty()) return
                     val visibleItemCount = layoutManager.childCount
                     val totalItemCount = layoutManager.itemCount
                     val firstVisibleItemPosition = layoutManager.findFirstVisibleItemPosition()
@@ -672,79 +717,64 @@ class InstrumentTutorialDialog(
             layoutParams = LinearLayout.LayoutParams(-2, context.sdp(SdpR.dimen._32sdp))
         }
 
-        // Tombol Debug: Cek Identik (Hanya di Debug Mode)
-        val debugBtn = if (isAppDebuggable(context)) {
-            TextView(context).apply {
-                text = "IDNTK"
-                textSize = 9f
-                setPadding(context.sdp(SdpR.dimen._8sdp), 0, context.sdp(SdpR.dimen._8sdp), 0)
-                height = context.sdp(SdpR.dimen._32sdp)
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                gravity = Gravity.CENTER
-                setTextColor(Color.WHITE)
-                background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#E65100")) // Orange Tua
-                    cornerRadius = context.sdpF(SdpR.dimen._6sdp)
-                }
-                layoutParams = LinearLayout.LayoutParams(-2, context.sdp(SdpR.dimen._32sdp)).apply {
-                    marginEnd = context.sdp(SdpR.dimen._6sdp)
-                }
-                setOnClickListener { checkIdenticalTitles(context) }
-            }
-        } else null
-
-        // Tombol Debug: Export SEMUA data collection ke file JSON (Hanya di Debug Mode)
-        val exportBtn = if (isAppDebuggable(context)) buildExportButton(context, appId) else null
-        val importBtn = if (isAppDebuggable(context)) buildImportButton(context, appId) else null
-
-        // Tombol Admin Status Filter
-        val statusFilterBtn = if (isAppDebuggable(context)) {
+        // Semua alat admin dalam satu menu supaya baris pencarian tidak penuh (hanya build debug).
+        val adminBtn = if (isAppDebuggable(context)) {
             TextView(context).apply {
                 textSize = 9f
-                setPadding(context.sdp(SdpR.dimen._8sdp), 0, context.sdp(SdpR.dimen._8sdp), 0)
-                height = context.sdp(SdpR.dimen._32sdp)
+                setPadding(context.sdp(SdpR.dimen._10sdp), 0, context.sdp(SdpR.dimen._10sdp), 0)
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 gravity = Gravity.CENTER
                 setTextColor(Color.WHITE)
                 layoutParams = LinearLayout.LayoutParams(-2, context.sdp(SdpR.dimen._32sdp)).apply {
-                    marginEnd = context.sdp(SdpR.dimen._6sdp)
+                    marginStart = context.sdp(SdpR.dimen._6sdp)
                 }
             }
         } else null
 
-        fun updateStatusFilterUI() {
-            statusFilterBtn?.let { btn ->
-                btn.text = "STS: $adminStatusFilter ▼"
+        fun updateAdminUI() {
+            adminBtn?.let { btn ->
+                btn.text = if (adminStatusFilter == "ALL") "ADMIN ▾" else "$adminStatusFilter ▾"
                 btn.background = GradientDrawable().apply {
-                    val color = when(adminStatusFilter) {
-                        "PUBLISHED" -> "#2E7D32" // Green
-                        "DRAFT" -> "#C62828" // Red
-                        else -> "#455A64" // Gray
+                    val color = when (adminStatusFilter) {
+                        "PUBLISHED" -> "#2E7D32"
+                        "DRAFT" -> "#C62828"
+                        else -> "#455A64"
                     }
                     setColor(Color.parseColor(color))
-                    cornerRadius = context.sdpF(SdpR.dimen._6sdp)
+                    cornerRadius = context.sdpF(SdpR.dimen._20sdp)
                 }
             }
         }
 
-        statusFilterBtn?.setOnClickListener { view ->
+        adminBtn?.setOnClickListener { view ->
             val popup = PopupMenu(context, view)
-            popup.menu.add("ALL")
-            popup.menu.add("PUBLISHED")
-            popup.menu.add("DRAFT")
+            listOf("ALL", "PUBLISHED", "DRAFT").forEach { status ->
+                popup.menu.add(if (status == adminStatusFilter) "✓ Status: $status" else "Status: $status")
+            }
+            popup.menu.add("Export data")
+            popup.menu.add("Import data")
+            popup.menu.add("Cek judul identik")
             popup.setOnMenuItemClickListener { item ->
-                val newStatus = item.title.toString()
-                if (adminStatusFilter != newStatus) {
-                    adminStatusFilter = newStatus
-                    updateStatusFilterUI()
+                val title = item.title.toString()
+                when {
+                    title == "Export data" -> exportAllData(context, appId)
+                    title == "Import data" -> pickImportFile(context, appId)
+                    title == "Cek judul identik" -> checkIdenticalTitles(context)
+                    else -> {
+                        val newStatus = title.substringAfter("Status: ")
+                        if (adminStatusFilter != newStatus) {
+                            adminStatusFilter = newStatus
+                            updateAdminUI()
 
-                    // Reload data
-                    if (!appId.isNullOrEmpty()) {
-                        lastDocument = null
-                        isLastPage = false
-                        allItems.removeAll { it is SongItem.Remote }
-                        refreshList()
-                        fetchFirstPageRemote(appId, instrumentType, binding, allItems)
+                            // Reload data
+                            if (!appId.isNullOrEmpty()) {
+                                lastDocument = null
+                                isLastPage = false
+                                allItems.removeAll { it is SongItem.Remote }
+                                refreshList()
+                                fetchFirstPageRemote(appId, instrumentType, binding, allItems)
+                            }
+                        }
                     }
                 }
                 true
@@ -804,7 +834,8 @@ class InstrumentTutorialDialog(
         }
 
         updateFilterUI()
-        updateStatusFilterUI()
+        updateAdminUI()
+        languageFilterButton = filterBtn
 
         if (context.resources.configuration.screenWidthDp < 600) {
             // Layar sempit (portrait HP): search selebar penuh di atas, tombol filter/admin di bawahnya
@@ -818,14 +849,8 @@ class InstrumentTutorialDialog(
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
-            filterBtn.layoutParams = LinearLayout.LayoutParams(-2, context.sdp(SdpR.dimen._32sdp)).apply {
-                marginEnd = context.sdp(SdpR.dimen._6sdp)
-            }
             buttons.addView(filterBtn)
-            statusFilterBtn?.let { buttons.addView(it) }
-            exportBtn?.let { buttons.addView(it) }
-            importBtn?.let { buttons.addView(it) }
-            debugBtn?.let { buttons.addView(it) }
+            adminBtn?.let { buttons.addView(it) }
             val scroller = android.widget.HorizontalScrollView(context).apply {
                 isHorizontalScrollBarEnabled = false
                 overScrollMode = View.OVER_SCROLL_NEVER
@@ -836,11 +861,8 @@ class InstrumentTutorialDialog(
             searchRow.addView(scroller)
         } else {
             searchRow.addView(etSearch)
-            exportBtn?.let { searchRow.addView(it) }
-            importBtn?.let { searchRow.addView(it) }
-            debugBtn?.let { searchRow.addView(it) }
-            statusFilterBtn?.let { searchRow.addView(it) }
             searchRow.addView(filterBtn)
+            adminBtn?.let { searchRow.addView(it) }
         }
 
         // Masukkan kembali ke root layout
@@ -1311,21 +1333,7 @@ class InstrumentTutorialDialog(
                 }
                 lastDocument = snapshot.documents.lastOrNull()
                 isLastPage = snapshot.size() < PAGE_SIZE
-                val notes = snapshot.documents.mapNotNull { doc ->
-                    val d = doc.data ?: return@mapNotNull null
-                    val jsonNote = d["json_note"] as? String ?: ""
-                    if (jsonNote.isBlank()) return@mapNotNull null
-                    NoteItem(
-                        docId = doc.id,
-                        recordName = d["record_name"] as? String ?: "-",
-                        senderName = d["sender_name"] as? String ?: "-",
-                        submittedAt = d["submitted_at"] as? Long ?: 0L,
-                        status = d["status"] as? String ?: "-",
-                        jsonNote = jsonNote,
-                        isFree = d["is_free"] as? Boolean ?: false,
-                        language = (d["language"] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
-                    )
-                }
+                val notes = snapshot.documents.mapNotNull { toNoteItem(it) }
 
                 // Only cache if we're in default "My Language" mode and NOT in debug mode
                 if (!filterAllLanguages && !isAppDebuggable(mContext)) {
@@ -1344,6 +1352,183 @@ class InstrumentTutorialDialog(
                 binding.progressContainer.visibility = View.GONE
                 reportQueryFailure(it)
             }
+    }
+
+    private fun toNoteItem(doc: DocumentSnapshot): NoteItem? {
+        val d = doc.data ?: return null
+        val jsonNote = d["json_note"] as? String ?: ""
+        if (jsonNote.isBlank()) return null
+        return NoteItem(
+            docId = doc.id,
+            recordName = d["record_name"] as? String ?: "-",
+            senderName = d["sender_name"] as? String ?: "-",
+            submittedAt = d["submitted_at"] as? Long ?: 0L,
+            status = d["status"] as? String ?: "-",
+            jsonNote = jsonNote,
+            isFree = d["is_free"] as? Boolean ?: false,
+            language = (d["language"] as? List<*>)?.filterIsInstance<String>() ?: emptyList(),
+            isNasional = d[FIELD_NASIONAL] as? Boolean ?: false
+        )
+    }
+
+    // ─── Tab Lagu Nasional ───────────────────────────────────────
+
+    /** "in" adalah kode lama bahasa Indonesia yang masih dikembalikan sebagian versi Android. */
+    private fun isIndonesian() = Locale.getDefault().language.let { it == "id" || it == "in" }
+
+    private fun setupNationalTabs(context: Context, binding: DialogTutorialSongListBinding, appId: String) {
+        val pill = context.sdpF(SdpR.dimen._20sdp)
+        val inset = context.sdp(SdpR.dimen._2sdp)
+        val switch = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(inset, inset, inset, inset)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#1A1F3A"))
+                cornerRadius = pill
+                setStroke(context.sdp(SdpR.dimen._1sdp), Color.parseColor("#252B47"))
+            }
+        }
+        val labels = listOf(
+            context.getString(R.string.tab_all_songs),
+            "🇮🇩 " + context.getString(R.string.tab_national_songs)
+        )
+        val tabs = labels.map { label ->
+            TextView(context).apply {
+                text = label
+                textSize = 11f
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setPadding(context.sdp(SdpR.dimen._12sdp), 0, context.sdp(SdpR.dimen._12sdp), 0)
+                switch.addView(this, LinearLayout.LayoutParams(-2, -1))
+            }
+        }
+
+        fun updateTabs() {
+            tabs.forEachIndexed { index, tab ->
+                val selected = (index == 1) == showNationalOnly
+                tab.setTextColor(if (selected) Color.WHITE else Color.parseColor("#8B93B8"))
+                tab.background = GradientDrawable().apply {
+                    setColor(if (selected) Color.parseColor("#6C63FF") else Color.TRANSPARENT)
+                    cornerRadius = pill
+                }
+            }
+            // Filter bahasa tidak berlaku untuk daftar nasional.
+            languageFilterButton?.visibility = if (showNationalOnly) View.GONE else View.VISIBLE
+        }
+
+        tabs.forEachIndexed { index, tab ->
+            tab.setOnClickListener {
+                val national = index == 1
+                if (national == showNationalOnly) return@setOnClickListener
+                showNationalOnly = national
+                updateTabs()
+                binding.progressContainer.visibility = View.GONE
+                binding.rvSongs.scrollToPosition(0)
+                if (national && !isNationalLoaded && !isLoadingNational) fetchNationalSongs(appId)
+                else refreshList()
+            }
+        }
+        updateTabs()
+
+        val height = context.sdp(SdpR.dimen._32sdp)
+        val gap = context.sdp(SdpR.dimen._8sdp)
+        val searchRow = binding.etSearch.parent as? LinearLayout
+        if (searchRow != null && searchRow !== binding.root) {
+            // Layar sempit: baris tombol di bawah kolom cari (di dalam HorizontalScrollView).
+            val buttons = (searchRow.getChildAt(1) as? android.widget.HorizontalScrollView)?.getChildAt(0) as? LinearLayout
+            (buttons ?: searchRow).addView(switch, 0, LinearLayout.LayoutParams(-2, height).apply { marginEnd = gap })
+        } else {
+            // Tanpa baris filter: saklar berdiri sendiri di tengah, di atas daftar.
+            binding.root.addView(switch, binding.root.indexOfChild(binding.progressContainer),
+                LinearLayout.LayoutParams(-2, height).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    topMargin = context.sdp(SdpR.dimen._6sdp)
+                })
+        }
+    }
+
+    /**
+     * Semua lagu bertanda nasional untuk instrumen ini. Hanya filter sama-dengan tanpa orderBy, jadi tidak perlu
+     * composite index baru; urutan diatur di device. Filter bahasa tidak dipakai (tab ini khusus bahasa Indonesia).
+     */
+    private fun fetchNationalSongs(appId: String) {
+        val context = mContext ?: return
+        val type = instrumentType
+        val dialog = currentDialog
+        val cacheKey = type + NATIONAL_CACHE_SUFFIX
+        val isDebug = isAppDebuggable(context)
+        isLoadingNational = true
+        refreshList()
+
+        fun finish(notes: List<NoteItem>?) {
+            if (dialog !== currentDialog) return // Dialog sudah ditutup / dibuka ulang.
+            isLoadingNational = false
+            if (notes != null) {
+                isNationalLoaded = true
+                nationalItems.clear()
+                nationalItems.addAll(notes.sortedByDescending { it.submittedAt }.map { SongItem.Remote(it) })
+            }
+            refreshList()
+        }
+
+        lifecycleScope?.launch(Dispatchers.Main) {
+            val online = isNetworkAvailable(context)
+            val cached = getCache(context, cacheKey)
+            val fresh = cached != null && System.currentTimeMillis() - cached.fetchedAt < CACHE_TTL_MS
+            if (!online || (!isDebug && fresh)) {
+                // Offline tanpa cache: tidak ditandai "sudah dimuat" supaya dicoba lagi saat tab dibuka ulang.
+                finish(cached?.notes)
+                return@launch
+            }
+            try {
+                if (FirebaseApp.getApps(context).isEmpty()) FirebaseApp.initializeApp(context)
+                var query = FirebaseFirestore.getInstance()
+                    .collection(appId)
+                    .whereEqualTo("category", type)
+                    .whereEqualTo(FIELD_NASIONAL, true)
+                if (!isDebug) query = query.whereEqualTo("status", "published")
+                query.limit(NATIONAL_LIMIT)
+                    .get()
+                    .addOnSuccessListener { snapshot ->
+                        val notes = snapshot.documents.mapNotNull { toNoteItem(it) }
+                        if (!isDebug) {
+                            val result = CachedResult(notes, System.currentTimeMillis())
+                            cache[cacheKey] = result
+                            lifecycleScope?.launch { saveCacheToDisk(context, cacheKey, result) }
+                        }
+                        finish(notes)
+                    }
+                    .addOnFailureListener {
+                        reportQueryFailure(it)
+                        finish(cached?.notes)
+                    }
+            } catch (e: Exception) {
+                Log.e("TutorialList", "National songs query failed", e)
+                finish(cached?.notes)
+            }
+        }
+    }
+
+    /** Terapkan perubahan admin ke daftar utama dan daftar nasional. [transform] mengembalikan null = hapus. */
+    private fun updateRemoteNote(docId: String, transform: (NoteItem) -> NoteItem?) {
+        val index = allItems.indexOfFirst { it is SongItem.Remote && it.note.docId == docId }
+        val current = (allItems.getOrNull(index) as? SongItem.Remote)?.note
+            ?: nationalItems.firstOrNull { it.note.docId == docId }?.note
+            ?: return
+        val updated = transform(current)
+        if (index != -1) {
+            if (updated == null) allItems.removeAt(index) else allItems[index] = SongItem.Remote(updated)
+        }
+        val nationalIndex = nationalItems.indexOfFirst { it.note.docId == docId }
+        if (updated == null || !updated.isNasional) {
+            if (nationalIndex != -1) nationalItems.removeAt(nationalIndex)
+        } else if (nationalIndex != -1) {
+            nationalItems[nationalIndex] = SongItem.Remote(updated)
+        } else if (isNationalLoaded) {
+            nationalItems.add(SongItem.Remote(updated))
+            nationalItems.sortByDescending { it.note.submittedAt }
+        }
+        refreshList()
     }
 
     private fun loadMoreRemote(
@@ -1372,9 +1557,6 @@ class InstrumentTutorialDialog(
         }
 
         isLoadingMore = true
-        binding.progressContainer.visibility = View.VISIBLE
-        binding.progressBar.visibility = View.VISIBLE
-        binding.progressContainer.findViewById<TextView>(R.id.tvLoading)?.visibility = View.GONE
 
         val languageCode = Locale.getDefault().language
         var query = FirebaseFirestore.getInstance()
@@ -1416,33 +1598,21 @@ class InstrumentTutorialDialog(
             }
         }
 
+        // Spinner di ujung bawah daftar (tempat pengguna sedang menggulir), bukan di atas yang tidak terlihat.
+        currentAdapter?.setLoadingMore(true)
         paginatedQuery
             .limit(PAGE_SIZE)
             .get()
             .addOnSuccessListener { snapshot ->
                 isLoadingMore = false
-                binding.progressContainer.visibility = View.GONE
+                currentAdapter?.setLoadingMore(false)
                 if (snapshot.isEmpty) {
                     isLastPage = true
                     return@addOnSuccessListener
                 }
                 lastDocument = snapshot.documents.lastOrNull()
                 isLastPage = snapshot.size() < PAGE_SIZE
-                val newNotes = snapshot.documents.mapNotNull { doc ->
-                    val d = doc.data ?: return@mapNotNull null
-                    val jsonNote = d["json_note"] as? String ?: ""
-                    if (jsonNote.isBlank()) return@mapNotNull null
-                    NoteItem(
-                        docId = doc.id,
-                        recordName = d["record_name"] as? String ?: "-",
-                        senderName = d["sender_name"] as? String ?: "-",
-                        submittedAt = d["submitted_at"] as? Long ?: 0L,
-                        status = d["status"] as? String ?: "-",
-                        jsonNote = jsonNote,
-                        isFree = d["is_free"] as? Boolean ?: false,
-                        language = (d["language"] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
-                    )
-                }
+                val newNotes = snapshot.documents.mapNotNull { toNoteItem(it) }
 
                 // Only update cache if in default mode and NOT in debug mode
                 if (!filterAllLanguages && !isAppDebuggable(mContext)) {
@@ -1461,7 +1631,7 @@ class InstrumentTutorialDialog(
             }
             .addOnFailureListener {
                 isLoadingMore = false
-                binding.progressContainer.visibility = View.GONE
+                currentAdapter?.setLoadingMore(false)
                 reportQueryFailure(it)
             }
     }
@@ -1586,9 +1756,11 @@ class InstrumentTutorialDialog(
 
         private val items = mutableListOf<SongItem>()
         private var isOffline = false
+        private var loadingMore = false
 
         private val VIEW_TYPE_ITEM = 0
         private val VIEW_TYPE_OFFLINE = 1
+        private val VIEW_TYPE_LOADING = 2
 
         inner class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
             val tvNumber: TextView = view.findViewById(R.id.tvNumber)
@@ -1602,6 +1774,7 @@ class InstrumentTutorialDialog(
             val btnPublish: TextView = view.findViewById(R.id.btnPublish)
             val btnEdit: TextView = view.findViewById(R.id.btnEdit)
             val btnDelete: TextView = view.findViewById(R.id.btnDelete)
+            val btnNasional: TextView = view.findViewById(R.id.btnNasional)
 
             // Placeholder for admin play/stop
             var btnPlayAdmin: TextView? = null
@@ -1611,11 +1784,36 @@ class InstrumentTutorialDialog(
         inner class OfflineViewHolder(view: View) : RecyclerView.ViewHolder(view)
 
         override fun getItemViewType(position: Int): Int {
-            return if (isOffline && position == items.size) VIEW_TYPE_OFFLINE else VIEW_TYPE_ITEM
+            return when {
+                position == items.size && isOffline -> VIEW_TYPE_OFFLINE
+                position == items.size && loadingMore -> VIEW_TYPE_LOADING
+                else -> VIEW_TYPE_ITEM
+            }
         }
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
-            return if (viewType == VIEW_TYPE_OFFLINE) {
+            return if (viewType == VIEW_TYPE_LOADING) {
+                // Footer "memuat lagi": spinner + teks supaya pengguna tahu daftar tidak macet.
+                val row = LinearLayout(parent.context).apply {
+                    layoutParams = ViewGroup.LayoutParams(-1, -2)
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER
+                    val pad = context.sdp(SdpR.dimen._12sdp)
+                    setPadding(pad, pad, pad, pad)
+                    val size = context.sdp(SdpR.dimen._18sdp)
+                    addView(ProgressBar(context).apply {
+                        isIndeterminate = true
+                        indeterminateTintList = ColorStateList.valueOf(Color.parseColor("#B3FFFFFF"))
+                    }, LinearLayout.LayoutParams(size, size))
+                    addView(TextView(context).apply {
+                        setTextColor(Color.parseColor("#B3FFFFFF"))
+                        textSize = 12f
+                        text = context.getString(R.string.loading)
+                        setPadding(context.sdp(SdpR.dimen._8sdp), 0, 0, 0)
+                    })
+                }
+                OfflineViewHolder(row)
+            } else if (viewType == VIEW_TYPE_OFFLINE) {
                 val tv = TextView(parent.context).apply {
                     layoutParams = ViewGroup.LayoutParams(-1, -2)
                     gravity = Gravity.CENTER
@@ -1649,11 +1847,12 @@ class InstrumentTutorialDialog(
                     vh.tvName.text = item.song.name
                     val best = item.bestScore
                     val total = item.song.notes.size
-                    if (best > 0) {
-                        vh.tvInfo.visibility = View.VISIBLE
-                        vh.tvInfo.text = context.getString(R.string.best) + ": $best / $total"
+                    val length = formatSongLength(item.song.notes.maxOfOrNull { it.timeMs + it.durationMs } ?: 0L)
+                    vh.tvInfo.visibility = View.VISIBLE
+                    vh.tvInfo.text = if (best > 0) {
+                        context.getString(R.string.best) + ": $best / $total  ·  ⏱\u00A0$length"
                     } else {
-                        vh.tvInfo.visibility = View.GONE
+                        "⏱\u00A0$length"
                     }
                     vh.btnPlay.text = "${context.getString(R.string.play).uppercase()}$lockSuffix"
                     vh.btnLearn.text = "${context.getString(R.string.learn).uppercase()}$lockSuffix"
@@ -1667,8 +1866,11 @@ class InstrumentTutorialDialog(
                     } else {
                         vh.tvName.text = item.note.recordName.uppercase() + "---" + item.note.status
                     }
+                    if (item.note.isNasional && zaifSDKConfig?.isNasional == true && isIndonesian()) {
+                        vh.tvName.text = "🇮🇩 ${vh.tvName.text}"
+                    }
                     vh.tvInfo.visibility = View.VISIBLE
-                    vh.tvInfo.text = "👤 ${item.note.senderName}  ·  🕐 ${sdf.format(Date(item.note.submittedAt))}"
+                    vh.tvInfo.text = "👤 ${item.note.senderName}  ·  🕐 ${sdf.format(Date(item.note.submittedAt))}  ·  ⏱\u00A0${formatSongLength(remoteSongLengthMs(item.note))}"
                     vh.btnPlay.text = "${context.getString(R.string.play).uppercase()}$lockSuffix"
                     vh.btnLearn.text = "${context.getString(R.string.learn).uppercase()}$lockSuffix"
                     vh.btnExport.text = "${context.getString(R.string.export_title).uppercase()}$lockSuffix"
@@ -1679,6 +1881,12 @@ class InstrumentTutorialDialog(
                         vh.btnPublish.visibility = if (item.note.status == "published") View.GONE else View.VISIBLE
                         vh.btnPublish.setOnClickListener { publishNote(vh.itemView.context, item.note) }
                         vh.btnDelete.setOnClickListener { deleteNote(vh.itemView.context, item.note) }
+                        vh.btnNasional.visibility = if (zaifSDKConfig?.isNasional == true) View.VISIBLE else View.GONE
+                        vh.btnNasional.text = if (item.note.isNasional) "★ NASIONAL" else "☆ NASIONAL"
+                        vh.btnNasional.setTextColor(Color.parseColor(if (item.note.isNasional) "#FFD54F" else "#8B93B8"))
+                        vh.btnNasional.setOnClickListener {
+                            updateNoteField(item.note, FIELD_NASIONAL, !item.note.isNasional)
+                        }
 
                         // Add Admin Play/Stop buttons if not already added
                         if (vh.btnPlayAdmin == null) {
@@ -1710,7 +1918,15 @@ class InstrumentTutorialDialog(
             vh.btnVideo.setOnClickListener { video?.invoke(item) }
         }
 
-        override fun getItemCount() = if (isOffline) items.size + 1 else items.size
+        override fun getItemCount() = if (isOffline || loadingMore) items.size + 1 else items.size
+
+        /** Tampilkan/sembunyikan spinner di akhir daftar saat memuat halaman berikutnya. */
+        fun setLoadingMore(on: Boolean) {
+            if (on == loadingMore) return
+            loadingMore = on
+            if (isOffline) return
+            if (on) notifyItemInserted(items.size) else notifyItemRemoved(items.size)
+        }
 
         @SuppressLint("NotifyDataSetChanged")
         fun updateItems(newItems: List<SongItem>, offline: Boolean = false) {
@@ -1718,6 +1934,31 @@ class InstrumentTutorialDialog(
             items.addAll(newItems)
             isOffline = offline
             notifyDataSetChanged()
+        }
+    }
+
+    /** Durasi lagu (m:ss) untuk daftar tutorial. */
+    private fun formatSongLength(ms: Long): String {
+        if (ms <= 0L) return "-"
+        val totalSec = (ms + 500L) / 1000L
+        return String.format(Locale.US, "%d:%02d", totalSec / 60, totalSec % 60)
+    }
+
+    private val songLengthCache = HashMap<String, Long>()
+
+    /** Waktu event terakhir di JSON rekaman. Dihitung sekali per lagu lalu disimpan agar scroll tetap ringan. */
+    private fun remoteSongLengthMs(note: NoteItem): Long = songLengthCache.getOrPut(note.docId) {
+        try {
+            val arr = JSONObject(note.jsonNote).getJSONArray("events")
+            var max = 0L
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val t = if (o.has("timestamp")) o.optLong("timestamp", 0L) else o.optLong("b", 0L)
+                if (t > max) max = t
+            }
+            max
+        } catch (e: Exception) {
+            0L
         }
     }
 
@@ -1929,8 +2170,16 @@ class InstrumentTutorialDialog(
         showLearnStep()
     }
 
+    /** True hanya saat putaran ulang video memutar lagu lagi: stopAll() tidak boleh membatalkan rekaman. */
+    private var keepVideoOnStopAll = false
+
     fun stopAll() {
-        cancelVideoExport()
+        if (!keepVideoOnStopAll) cancelVideoExport()
+        stopPlayback()
+    }
+
+    /** Menghentikan lagu/latihan yang sedang berbunyi tanpa menyentuh export video. */
+    private fun stopPlayback() {
         playHandler.removeCallbacksAndMessages(null)
         playJob?.cancel()
         playJob = null
@@ -1957,6 +2206,8 @@ class InstrumentTutorialDialog(
         fullScreen: Boolean = false,
         /** Frame per detik rekaman; hanya tombol VIDEO admin yang menaikkannya. */
         fps: Int = 30,
+        /** Lagu diputar berulang sebanyak ini dalam satu video (tombol VIDEO admin). */
+        loops: Int = 1,
         play: (SongItem) -> Unit
     ) {
         val scope = lifecycleScope ?: return
@@ -1977,6 +2228,8 @@ class InstrumentTutorialDialog(
         dismissShouldStop = false
         dialog.dismiss()
         cancelVideoExport()
+        // Lagu yang sedang diputar dihentikan dulu supaya suaranya tidak bentrok dengan lagu yang akan direkam.
+        stopPlayback()
         // Disembunyikan sekarang; jeda 400 ms di bawah memberi waktu layar digambar ulang sebelum frame pertama.
         hideRecordingChrome(config)
         // Setelah cancelVideoExport: batal sebelum / selama rekaman → koin kembali di sana.
@@ -1998,8 +2251,15 @@ class InstrumentTutorialDialog(
                 onToast(context.getString(R.string.tutorial_video_failed))
                 return@postDelayed
             }
+            val leadMs = maxOf(0L, config.playbackLeadMs())
+            // Putaran ke-2 dst: not diulang setelah putaran sebelumnya selesai ditambah jeda, untuk suara dan gambar.
+            val loopStepMs = rec.durationMs + leadMs + VIDEO_LOOP_GAP_MS
+            val allTaps = if (loops <= 1) taps else (0 until loops).flatMap { i ->
+                taps.map { it.copy(timestamp = it.timestamp + i * loopStepMs) }
+            }
+            val totalSongMs = rec.durationMs + (loops - 1) * loopStepMs
             val recorder = try {
-                TutorialVideoRecorder(context, if (fullScreen) view.rootView else view, rec.name, taps, rec.setName, config.noteLabel, style, fps = fps)
+                TutorialVideoRecorder(context, if (fullScreen) view.rootView else view, rec.name, allTaps, rec.setName, config.noteLabel, style, fps = fps)
                     .also { it.start() }
             } catch (t: Throwable) {
                 Log.e("TutorialVideo", "start failed", t)
@@ -2012,8 +2272,7 @@ class InstrumentTutorialDialog(
             }
             ZaifAnalytics.exportStarted(context, ZaifAnalytics.FORMAT_VIDEO, ZaifAnalytics.SOURCE_TUTORIAL)
             onToast(context.getString(R.string.tutorial_video_recording))
-            val leadMs = maxOf(0L, config.playbackLeadMs())
-            val indicator = VideoRecordingIndicator(view, rec.durationMs + leadMs + VIDEO_TAIL_MS) {
+            val indicator = VideoRecordingIndicator(view, totalSongMs + leadMs + VIDEO_TAIL_MS) {
                 onToast(context.getString(R.string.export_cancelled))
                 stopAll()
             }.also {
@@ -2027,6 +2286,13 @@ class InstrumentTutorialDialog(
             activeVideoIndicator = indicator
             activeVideoContext = context.applicationContext
             fullScreenVideoView = view.takeIf { fullScreen }
+            for (i in 1 until loops) {
+                videoHandler.postDelayed({
+                    // play() bisa memanggil stopAll(); jangan sampai itu membatalkan rekaman yang sedang jalan.
+                    keepVideoOnStopAll = true
+                    try { play(item) } finally { keepVideoOnStopAll = false }
+                }, i * loopStepMs)
+            }
 
             videoHandler.postDelayed({
                 activeVideoRecorder = null
@@ -2055,7 +2321,7 @@ class InstrumentTutorialDialog(
                         indicator.dismiss()
                     }
                 }
-            }, rec.durationMs + leadMs + VIDEO_TAIL_MS)
+            }, totalSongMs + leadMs + VIDEO_TAIL_MS)
         }, 400L)
     }
 
@@ -2118,13 +2384,7 @@ class InstrumentTutorialDialog(
                         onToast("Berhasil di-publish!")
                         clearCache(ctx, instrumentType)
 
-                        // Update local list & refresh
-                        val index = allItems.indexOfFirst { it is SongItem.Remote && it.note.docId == note.docId }
-                        if (index != -1) {
-                            val currentRemote = allItems[index] as SongItem.Remote
-                            allItems[index] = currentRemote.copy(note = currentRemote.note.copy(status = "published"))
-                            refreshList()
-                        }
+                        updateRemoteNote(note.docId) { it.copy(status = "published") }
                     }
                     .addOnFailureListener { e -> onToast("Gagal publish: ${e.message}") }
             }
@@ -2319,18 +2579,15 @@ class InstrumentTutorialDialog(
                 onToast("Update $field berhasil!")
                 clearCache(ctx, instrumentType)
                 // Update local model
-                val index = allItems.indexOfFirst { it is SongItem.Remote && it.note.docId == note.docId }
-                if (index != -1) {
-                    val remote = allItems[index] as SongItem.Remote
-                    val updatedNote = when(field) {
-                        "record_name" -> remote.note.copy(recordName = value as String)
-                        "sender_name" -> remote.note.copy(senderName = value as String)
-                        "json_note"   -> remote.note.copy(jsonNote = value as String)
-                        "is_free"     -> remote.note.copy(isFree = value as Boolean)
-                        else -> remote.note
+                updateRemoteNote(note.docId) {
+                    when(field) {
+                        "record_name" -> it.copy(recordName = value as String)
+                        "sender_name" -> it.copy(senderName = value as String)
+                        "json_note"   -> it.copy(jsonNote = value as String)
+                        "is_free"     -> it.copy(isFree = value as Boolean)
+                        FIELD_NASIONAL -> it.copy(isNasional = value as Boolean)
+                        else -> it
                     }
-                    allItems[index] = remote.copy(note = updatedNote)
-                    refreshList()
                 }
             }
     }
@@ -2507,12 +2764,7 @@ class InstrumentTutorialDialog(
                         onToast("Data berhasil dihapus.")
                         clearCache(activity, instrumentType)
 
-                        // Update local list & refresh
-                        val index = allItems.indexOfFirst { it is SongItem.Remote && it.note.docId == note.docId }
-                        if (index != -1) {
-                            allItems.removeAt(index)
-                            refreshList()
-                        }
+                        updateRemoteNote(note.docId) { null }
                     }
                     .addOnFailureListener { e -> onToast("Gagal hapus: ${e.message}") }
             }

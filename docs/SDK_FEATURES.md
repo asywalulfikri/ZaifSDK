@@ -4,8 +4,8 @@ Titik awal untuk melanjutkan pekerjaan di session baru. Isinya: semua fitur SDK,
 di app host, pengaturan dan angkanya, app mana memakai apa, dan pekerjaan yang masih terbuka.
 
 - Terakhir diperbarui: **16 November 2026**, SDK **`1.1.176`** (overlay video portrait lebih kecil; app lain masih `1.1.175`).
-- **27 November 2026:** ada perubahan SDK yang sudah di-commit (`1e3a0f1`, branch `feature/recording-sdk-0.0.65`) tapi **belum dirilis**
-  (versi di `soundrecorder/build.gradle` masih `1.1.187`, belum ada tag): daftar lagu untuk layar sempit, export video admin
+- **27 November 2026:** perubahan SDK `1e3a0f1` sudah dirilis sebagai **1.1.188** (JitPack). Durasi lagu di daftar tutorial belum dirilis
+  (versi di `soundrecorder/build.gradle` masih `1.1.187`): daftar lagu untuk layar sempit, export video admin
   60 fps tanpa watermark, tombol YouTube, hook export. Rinciannya di tabel "Perubahan SDK" dan `godev2/PianikaBaru/docs/PORTRAIT_RECORD.md`.
 - Detail perubahan per versi: `CHANGELOG.md`. Daftar tes: `test.md`.
 - Modul: `soundrecorder` (package `sound.recorder.widget`).
@@ -217,12 +217,21 @@ Detail lengkap tiap poin ada di `CHANGELOG.md`.
 | 1.1.181 | Retry banner game naik bertahap: retry lambat satu percobaan dengan jeda 60 dtk, 2 mnt, 5 mnt (maks), reset saat berhasil (dulu ±2 permintaan/menit selamanya saat no-fill) | Tidak perlu kode di host. Bila banner game tidak muncul di HP no-fill, pastikan permintaan iklan di log (`BannerAd`) makin jarang |
 | 1.1.187 | `<uses-feature android.hardware.wifi required="false">` di manifest SDK: perangkat tanpa Wi-Fi tidak lagi diblokir Play karena izin `CHANGE_WIFI_STATE`. Versi publikasi `0.0.65` → `1.1.187` | Tidak perlu kode di host. Setelah update, cek di Play Console (Perangkat didukung) bahwa jumlah perangkat yang tidak didukung berkurang |
 
-Belum dirilis (setelah 1.1.187, commit `1e3a0f1`):
+Sudah dirilis sebagai 1.1.188 (commit `1e3a0f1`, tag 1.1.188):
 
 | Perubahan SDK | Yang harus dicek di app host |
 |---|---|
 | Daftar lagu tutorial dua baris di layar sempit + `layout-w600dp` untuk layar lebar; "Loading..." tidak menimpa spinner | Landscape: daftar harus sama seperti sebelumnya (layout-w600dp = layout lama). App yang memakai layar portrait: nama lagu terbaca dan tombol muat |
 | Export video admin 60 fps tanpa watermark; opsi `TutorialVideoExport` baru; tombol YouTube; error query daftar lagu dicatat | Hanya build debug. Export user biasa harus tetap 30 fps dengan watermark seperti dulu. Tidak perlu kode di host bila tidak memakai opsi baru |
+
+Belum dirilis (setelah 1.1.188):
+
+| Perubahan SDK | Yang harus dicek di app host |
+|---|---|
+| Daftar lagu tutorial menampilkan durasi `⏱ m:ss` di baris info (lokal dan remote, dicache per `docId`) | Tampilan di layar sempit dan lebar. Tidak ada string baru. Dites di Pianika (landscape) |
+| `TutorialVideoExport.loopCount` (default 1, maks 4): tombol VIDEO admin memutar lagu berulang dalam satu video. Not dan suara diulang, jeda 1,5 detik antar putaran | Hanya dipakai bila host mengisinya (Pianika: switch Loop 2x). Default tidak mengubah apa pun. Dites di Pianika dengan lagu 0:13 jadi video 31 detik |
+| Tab **Lagu Nasional** di daftar tutorial (host harus memanggil `ZaifSDKBuilder.isNasional(true)`, default `false`; hanya bahasa HP Indonesia `id`/`in`); field Firestore `is_nasional` (tidak ada = `false`); tombol `☆ NASIONAL` di baris admin (build debug). Query tersendiri, hanya filter sama-dengan (tanpa composite index baru), dicache seperti daftar utama. Lagu lokal bawaan host tidak ikut tab ini | Tab muncul di HP berbahasa Indonesia, tidak muncul di bahasa lain. Admin menandai lagu dengan internet menyala lalu cek di build release. User lama melihat tanda baru setelah cache habis |
+| `startVideoExport` menghentikan lagu yang sedang berbunyi (`stopPlayback()`, termasuk PLAY ADMIN) sebelum merekam. `stopAll()` dipisah menjadi `cancelVideoExport` + `stopPlayback` | Berlaku untuk semua host. Lagu milik host sendiri (mis. tutorial Pianika) dihentikan host lewat `onRecordingScreen(true)` |
 
 **1.1.178 gagal build di JitPack** (checksum Gradle wrapper salah, diperbaiki di `6703d09`); pakai 1.1.179.
 
@@ -280,8 +289,9 @@ dirilis/diuji di perangkat), lainnya belum.
 10. **Index Firestore** (project `pianika-31e58`, collection `pianica.music.instrument`): buat composite index `category ASC, status ASC, submitted_at DESC`
     lewat tautan `create_composite` dari log (`W/Firestore ... requires an index`). Tanpa itu, status PUBLISHED/DRAFT di admin dan filter bahasa "ALL"
     (juga di build release) tidak memuat apa-apa. Index dibuat per collection: app lain akan memunculkan error yang sama dengan tautan berbeda.
-11. **Rilis SDK** untuk perubahan 27 November 2026 (tag + naikkan versi di app host), lalu gabungkan branch Pianika `feature/portrait-record-screen`.
-    Branch itu memakai API SDK baru, jadi belum bisa dibuild dengan JitPack `1.1.186`.
+11b. **LiraMarchingBand** memakai SDK 1.1.188 di branch `feature/record-screens` (dari 1.1.182): layar rekam Belira portrait/landscape. Belum dites di HP
+    (tanda tangan Lira di HP berbeda dengan debug). Rincian di `godev2/LiraMarchingBand/docs/RECORD_SCREENS.md`. Loop 2x menunggu 1.1.189.
+11. Gabungkan branch Pianika `feature/portrait-record-screen` (sudah memakai SDK 1.1.188). Rilis 1.1.189 untuk durasi lagu di daftar tutorial.
 12. Panel LEARN (belajar per langkah) dan dialog export belum dicek di layar portrait; daftar lagu belum dilihat di landscape setelah perubahan layout.
 
 ## Aturan kerja yang dipakai

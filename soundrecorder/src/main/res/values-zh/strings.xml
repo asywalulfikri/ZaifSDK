@@ -601,4 +601,6 @@
     <string name="tutorial_video_start">开始录制</string>
     <string name="remind_me_later">稍后提醒我</string>
     <string name="reply">回复</string>
+    <string name="tab_all_songs">全部</string>
+    <string name="tab_national_songs">国家</string>
 </resources>

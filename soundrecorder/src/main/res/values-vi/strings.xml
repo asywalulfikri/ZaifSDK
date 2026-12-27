@@ -602,4 +602,6 @@
     <string name="tutorial_video_start">Bắt đầu ghi</string>
     <string name="remind_me_later">Nhắc tôi sau</string>
     <string name="reply">Trả lời</string>
+    <string name="tab_all_songs">Tất cả</string>
+    <string name="tab_national_songs">Quốc gia</string>
 </resources>
